@@ -1,0 +1,117 @@
+buildscript {
+    dependencies {
+        classpath 'com.guardsquare:proguard-gradle:7.3.2'
+        classpath("org.owasp:dependency-check-gradle:8.2.1")
+    }
+}
+
+plugins {
+    id 'java'
+    id 'org.sonarqube' version '5.0.0.4638'
+    id 'org.owasp.dependencycheck' version '8.2.1'
+    id "jacoco"
+}
+
+group 'org.example'
+
+def properties = new Properties()
+file("build.properties").withInputStream { properties.load(it) }
+version = properties.getProperty("version")
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("org.apache.logging.log4j:log4j-core:2.17.2")
+    implementation("org.apache.logging.log4j:log4j-api:2.17.2")
+    implementation("org.apache.logging.log4j:log4j-web:2.17.2")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.9.2")
+    testImplementation("org.mockito:mockito-core:5.4.0")
+    testImplementation("org.mockito:mockito-junit-jupiter:5.4.0")
+}
+
+allprojects {
+    apply plugin: 'org.owasp.dependencycheck'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    finalizedBy jacocoTestReport
+}
+
+tasks.named('sonar').configure {
+    dependsOn test
+}
+
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+    }
+}
+
+test.finalizedBy jacocoTestReport
+
+task proguard(type: proguard.gradle.ProGuardTask) {
+    configuration 'proguard.txt'
+
+    injars "$buildDir/libs/lite.jar"
+    outjars "$buildDir/libs/${project.name}.jar"
+    printmapping "$buildDir/libs/proguard.map"
+
+    libraryjars "${System.getProperty('java.home')}/jmods"
+    libraryjars files(configurations.compileClasspath)
+}
+
+task rename(type: Copy) {
+    dependsOn jar
+    from("$buildDir/libs/${project.name}-${version}.jar")
+    into("$buildDir/libs/")
+    rename "${project.name}-${version}.jar","lite.jar"
+}
+
+task doc(type: Javadoc) {
+    title "${project.name} API"
+    classpath = files(configurations.runtimeClasspath) + files("src/main/java")
+    source "src/main/java/org/example/SampleFileCreator.java"
+}
+
+test {
+    useJUnitPlatform()
+}
+
+task publishZip(type: Zip) {
+    into('lib') {
+        from configurations.runtimeClasspath
+        from "$buildDir/libs/${project.name}.jar"
+    }
+    into('samples') {
+        from "samples"
+    }
+    into('docs') {
+        from "docs/RMJavaSDK User guide.docx"
+    }
+    into('docs/javadoc') {
+        from "$buildDir/docs/javadoc"
+    }
+}
+
+def proguardMapFile = layout.buildDirectory.file('libs/proguard.map')
+def proguardMapFileArtifact = artifacts.add('archives', proguardMapFile.get().asFile) {
+    type 'file'
+    builtBy 'proguard'
+}
+
+def jarArtifactFile = layout.buildDirectory.file("libs/${project.name}.jar")
+def jarArtifact = artifacts.add('archives', jarArtifactFile.get().asFile) {
+    type 'file'
+    builtBy 'proguard'
+}
+
+jar.finalizedBy rename
+//rename.dependsOn jar
+publishZip.dependsOn rename
+publishZip.dependsOn doc
+proguard.dependsOn rename
+publishZip.dependsOn proguard
